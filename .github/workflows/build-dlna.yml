@@ -27,11 +27,13 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Test Subsonic cache
+        run: bash ./gradlew testTempoDebugUnitTest
       - name: Build APK
         run: bash ./gradlew assembleTempoDebug
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Tempo-DLNA-v2.2
+          name: Tempo-DLNA-v2.3
           path: app/build/outputs/apk/tempo/debug/*.apk
           if-no-files-found: error

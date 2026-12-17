@@ -100,10 +100,10 @@ public final class DlnaPlayer extends SimpleBasePlayer {
         URL parsed = new URL(baseUrl);
         if (!DlnaDialog.isPrivateIpv4(parsed.getHost()) || parsed.getUserInfo() != null
                 || !("http".equals(parsed.getProtocol()) || "https".equals(parsed.getProtocol()))
-                || port < 1 || port > 65535) throw new IllegalArgumentException("Adresse DLNA invalide.");
+                || port < 1 || port > 65535) throw new IllegalArgumentException("Invalid DLNA address.");
         params = new HashMap<>(server.getParams());
         if (params.containsKey("p") || params.get("t") == null || params.get("s") == null
-                || params.get("u") == null) throw new IllegalArgumentException("Désactive l'authentification Legacy.");
+                || params.get("u") == null) throw new IllegalArgumentException("Disable Legacy authentication.");
         receiverUrl = new URL("http", parsed.getHost(), port, "/");
         this.mp3 = mp3;
         PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
@@ -123,7 +123,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
         if (!baseUrl.equals(current.getUrl()) || !java.util.Objects.equals(params.get("u"), auth.get("u"))
                 || !java.util.Objects.equals(params.get("t"), auth.get("t"))
                 || !java.util.Objects.equals(params.get("s"), auth.get("s"))) {
-            throw new IllegalStateException("Serveur ou compte changé.");
+            throw new IllegalStateException("Server or account changed.");
         }
     }
 
@@ -244,7 +244,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
         markPosition(oldPosition);
         completion.reset();
         // Never leak reusable credentials or authenticated URLs in the UI/log.
-        message("DLNA : commande non confirmée. Réessaie ou reviens au lecteur local.");
+        message("DLNA: command not confirmed. Retry or return to local playback.");
     }
 
     private void stopWorker() throws Exception {
@@ -277,7 +277,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
         observedPlaying = false;
         markPosition(target);
         completion.reset();
-        message(playing ? "Jelly Star · communication…" : "Jelly Star · commande en cours…");
+        message(playing ? "Jelly Star · connecting…" : "Jelly Star · sending command…");
         submit(() -> {
             if (stop || e == null) { stopWorker(); return false; }
             if (!playing) {
@@ -310,13 +310,13 @@ public final class DlnaPlayer extends SimpleBasePlayer {
             remoteLoaded = loadedNow;
             failures = 0;
             if (playing) {
-                message("Jelly Star · lecture demandée");
+                message("Jelly Star · playback requested");
                 // Poll actual transport state before announcing READY.
                 startedAt = SystemClock.elapsedRealtime();
             } else {
                 if (e == null) state = Player.STATE_IDLE;
                 else if (!stop) state = Player.STATE_READY;
-                message(stop ? "Jelly Star · arrêté" : "Jelly Star · en pause");
+                message(stop ? "Jelly Star · stopped" : "Jelly Star · paused");
             }
         }, this::fail);
         updateWakeLock();
@@ -358,7 +358,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
                 return sample;
             }, this::applySample, error -> {
                 if (++failures >= 2) { remoteLoaded = false; fail(error); }
-                else message("Jelly Star · nouvelle tentative de connexion");
+                else message("Jelly Star · reconnecting");
             });
         }
         main.postDelayed(ticker, wantPlay ? 1000 : 3000);
@@ -380,7 +380,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
             if (wantPlay) {
                 state = Player.STATE_READY;
                 if (sample.position >= 0) completion.sample(sample.position, duration, now);
-                message("Jelly Star · lecture");
+                message("Jelly Star · playing");
             } else {
                 // An acknowledged Pause may take a poll to become effective.
                 state = Player.STATE_READY;
@@ -391,7 +391,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
             observedPlaying = false;
             state = Player.STATE_READY;
             completion.reset();
-            message("Jelly Star · en pause");
+            message("Jelly Star · paused");
         } else if ("STOPPED".equals(sample.state) || "NO_MEDIA_PRESENT".equals(sample.state)) {
             if (wantPlay && completion.ended(now, sample.position, sample.duration)) {
                 int next = repeat == Player.REPEAT_MODE_ONE ? index : index + 1;
@@ -405,7 +405,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
                     observedPlaying = false;
                     remoteLoaded = false;
                     state = Player.STATE_ENDED;
-                    message("Jelly Star · album terminé");
+                    message("Jelly Star · album finished");
                 }
             } else if (wantPlay && !observedPlaying && now - startedAt < 12000) {
                 state = Player.STATE_BUFFERING;
@@ -416,7 +416,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
                 remoteLoaded = false;
                 state = Player.STATE_READY;
                 completion.reset();
-                message("Jelly Star · arrêté (lecture non confirmée ou interruption)");
+                message("Jelly Star · stopped (playback not confirmed or interrupted)");
             }
         } else if (wantPlay) {
             if (state == Player.STATE_READY) {
@@ -537,13 +537,13 @@ public final class DlnaPlayer extends SimpleBasePlayer {
     public void adjustVolume(int delta) {
         if (released || disconnecting || recovery.isStopFailed()) return;
         // Don't invalidate an in-flight Play/Seek/Stop operation.
-        if (pending) { message("Commande en cours, réessaie le volume dans un instant."); return; }
+        if (pending) { message("Command in progress. Try adjusting the volume again shortly."); return; }
         submit(() -> {
             DlnaClient c = connect();
             c.setVolume(Math.max(0, Math.min(100, c.volume() + delta)));
             return c.volume();
         }, v -> { volume = v; message("Jelly Star · volume " + v + "%"); },
-                e -> message("Volume DLNA non confirmé."));
+                e -> message("DLNA volume not confirmed."));
     }
 
     @Override protected ListenableFuture<?> handleSetDeviceVolume(int value, int flags) {
@@ -551,7 +551,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
             submit(() -> {
                 DlnaClient c = connect(); c.setVolume(Math.max(0, Math.min(100, value))); return c.volume();
             }, v -> { volume = v; message("Jelly Star · volume " + v + "%"); },
-                    e -> message("Volume DLNA non confirmé."));
+                    e -> message("DLNA volume not confirmed."));
         }
         return done();
     }
@@ -561,8 +561,8 @@ public final class DlnaPlayer extends SimpleBasePlayer {
         if (!pending && !released && !disconnecting && !recovery.isStopFailed()) {
             submit(() -> {
                 DlnaClient c = connect(); c.setMuted(muted); return c.muted();
-            }, v -> { this.muted = v; message(v ? "Jelly Star · muet" : "Jelly Star · son rétabli"); },
-                    e -> message("Commande muet DLNA non confirmée."));
+            }, v -> { this.muted = v; message(v ? "Jelly Star · muted" : "Jelly Star · unmuted"); },
+                    e -> message("DLNA mute command not confirmed."));
         }
         return done();
     }
@@ -576,7 +576,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
         observedPlaying = false;
         completion.reset();
         updateWakeLock();
-        message("Arrêt distant avant retour au lecteur local…");
+        message("Stopping remote playback before returning to local…");
         submit(() -> { stopWorker(); return true; }, ok -> {
             remoteLoaded = false;
             recovery.stopConfirmed();
@@ -587,7 +587,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
             remoteLoaded = false; // no more status polling of an unconfirmed remote session
             recovery.stopFailed();
             fail(error);
-            message("Arrêt distant non confirmé. Réessaie ou force le retour local en pause.");
+            message("Remote stop not confirmed. Retry or force local playback.");
             callback.accept(false);
         });
     }

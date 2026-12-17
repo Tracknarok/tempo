@@ -27,20 +27,20 @@ public final class DlnaMode {
 
     private static Controller controller;
     private static final MutableLiveData<Status> status = new MutableLiveData<>(
-            new Status(false, false, "Lecture locale", -1));
+            new Status(false, false, "Local playback", -1));
     private DlnaMode() { }
     public static LiveData<Status> observe() { return status; }
     public static Status current() { return status.getValue(); }
-    public static void attach(Controller c) { controller = c; update(false, false, "Lecture locale", -1); }
+    public static void attach(Controller c) { controller = c; update(false, false, "Local playback", -1); }
     public static void detach(Controller c) {
-        if (controller == c) { controller = null; update(false, false, "Lecteur arrêté", -1); }
+        if (controller == c) { controller = null; update(false, false, "Player stopped", -1); }
     }
     public static void update(boolean active, boolean switching, String message, int volume) {
         status.setValue(new Status(active, switching, message, volume));
     }
     public static void enable(int port, boolean mp3) {
         if (controller != null) controller.enable(port, mp3);
-        else update(false, false, "Lance d'abord une chanson dans Tempo.", -1);
+        else update(false, false, "Play a song in Tempo first.", -1);
     }
     public static void disable() { if (controller != null) controller.disable(); }
     public static void forceDisable() {

@@ -195,7 +195,7 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener, DlnaMod
         if (dlnaPlayer != null) return
         val old = mediaLibrarySession.player
         if (old !== player) {
-            DlnaMode.update(false, false, "Déconnecte Chromecast avant d’activer DLNA.", -1)
+            DlnaMode.update(false, false, "Disconnect Chromecast before enabling DLNA.", -1)
             return
         }
         if (!DlnaPlayer.supports(old.currentMediaItem)) {
@@ -216,7 +216,7 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener, DlnaMod
             remote.repeatMode = repeat
             remote.prepare()
             mediaLibrarySession.player = remote
-            DlnaMode.update(true, false, "DLNA activé · utilise le lecteur Tempo.", -1)
+            DlnaMode.update(true, false, "DLNA enabled · use Tempo playback controls.", -1)
             if (autoplay) remote.play()
         } catch (_: Exception) {
             mediaLibrarySession.player = player
@@ -224,7 +224,7 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener, DlnaMod
             dlnaPlayer = null
             player.prepare()
             if (autoplay) player.play()
-            DlnaMode.update(false, false, "DLNA indisponible : vérifie l’adresse privée et désactive Legacy.", -1)
+            DlnaMode.update(false, false, "DLNA unavailable: check the private address and disable Legacy authentication.", -1)
         }
     }
 
@@ -243,15 +243,15 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener, DlnaMod
             dlnaPlayer = null
             remote.release()
             DlnaMode.update(false, false,
-                    if (forced) "Lecture locale en pause · arrêt distant non confirmé."
-                    else "Lecture locale", -1)
+                    if (forced) "Local playback paused · remote stop not confirmed."
+                    else "Local playback", -1)
             if (!forced && autoplay && items.isNotEmpty()) player.play()
         } catch (_: Exception) {
             player.pause()
             mediaLibrarySession.player = player
             dlnaPlayer = null
             remote.release()
-            DlnaMode.update(false, false, "Mode local sélectionné. Choisis à nouveau une piste.", -1)
+            DlnaMode.update(false, false, "Local playback selected. Choose a track again.", -1)
         }
     }
 

@@ -76,3 +76,17 @@ local queue and last known position paused. The network client rejects subsequen
 requests from an abandoned session. A command that has already gone out on the
 network may still execute remotely. Normal return still attempts confirmed Stop
 and preserves autoplay. Test build package: com.cappielloantonio.tempo.dlna.v22.
+
+## V2.3: local server without Internet
+
+Subsonic requests no longer rely on Android's Internet validation. Normal HTTP
+requests are attempted first, using the existing cache rules. If a connection
+fails, get/search requests may use stale cached responses; writes and ping
+never use the stale-cache fallback. A cache miss preserves the original
+connection error instead of returning a synthetic HTTP 504. This does not
+change DLNA state, queues or playback control.
+
+Test build package: com.cappielloantonio.tempo.dlna.v23. In addition to the
+existing DLNA tests, CI checks a loopback HTTP server, cached and uncached reads,
+and that failed writes do not report stale success.
+The active DLNA output dialog and playback status messages now use English.
