@@ -204,7 +204,7 @@ public final class DlnaDialog {
         execute(receiver -> {
             receiver.load(url);
             receiver.play();
-            return "Commande de lecture acceptée."
+            return "Commande de lecture acceptée.";
         }, () -> {
             index = target;
             updateSelected();
