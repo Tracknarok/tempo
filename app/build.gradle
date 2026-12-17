@@ -47,9 +47,9 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix ".dlna"
-            versionNameSuffix "-dlna1"
-            manifestPlaceholders = [appLabel: "Tempo DLNA"]
+            applicationIdSuffix ".dlna.v2"
+            versionNameSuffix "-dlna2-alpha"
+            manifestPlaceholders = [appLabel: "Tempo DLNA V2"]
         }
         release {
             shrinkResources true

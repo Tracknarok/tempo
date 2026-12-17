@@ -1,0 +1,56 @@
+# Tempo DLNA V2 — alpha
+
+This experimental build is for the Tempo flavor and the existing Jelly Star setup.
+The receiver is on the same private IPv4 host as Navidrome, using AirReceiver's
+description port (3500 by default). No multicast discovery or permanent credentials
+are added; Subsonic token authentication is still required. Use only a trusted LAN
+and preferably a restricted/music-only account; tokens are reusable over HTTP.
+
+## Architecture
+
+- MediaService switches its existing AndroidX MediaLibrarySession from its local
+  ExoPlayer to a DLNA SimpleBasePlayer, rather than faking local playback.
+- Main thread owns queue and player state; one dedicated worker serializes all
+  SOAP network calls. Remote transport state and time are polled independently
+  of the visible player. Generation numbers prevent stale replies mutating state.
+- Standard Media3 play/pause, next/previous, seek and queue changes are routed
+  through the DLNA player. Repeat is implemented; shuffle mode is intentionally
+  not advertised in this alpha. Radios, podcasts and downloaded-only tracks
+  are not supported over DLNA.
+- End detection requires a recent PLAYING position near a known track duration;
+  a stop mid-track, unknown duration or network failure should not silently
+  advance. Short tracks, seeking and end-of-stream timing depend on the receiver.
+- Device volume is exposed when the receiver reports it, and can be changed
+  with the DLNA menu. Native notification / volume routing depends on Android.
+- The switch-style icon selects the output menu; purple means DLNA mode selected,
+  not proof that audio is playing. Port and MP3 preference are remembered.
+- Switching back to local playback requests remote Stop first and transfers the
+  queue, current index, position and play/pause intent. If Stop is not confirmed,
+  the app stays in remote mode. Cast activation during DLNA is ignored.
+- No audio is decoded or retransmitted by this remote player. The Jelly Star
+  fetches its own Navidrome stream over the local server.
+- V2 has a separate package (com.cappielloantonio.tempo.dlna.v2) to preserve V1
+  even if GitHub's debug signing keys differ. Do not uninstall the existing app.
+
+## Device test checklist
+
+1. Configure Navidrome (same private IP, Legacy off), open a music album.
+2. Start a track, tap DLNA, optionally select MP3, activate. Verify sound stops
+   on Xiaomi and starts on Jelly Star. Close the setup dialog.
+3. Native play/pause, next/previous, mini-player, title, art, progress, seek.
+4. Let a short two-track album finish naturally with the screen locked; confirm
+   automatic advance and correct metadata. Pause right before the end: don't advance.
+5. Native notification controls, volume menu, and Android hardware keys if supported.
+6. Queue edit, repeat-one and repeat-all; then disable DLNA and verify local playback.
+7. Test a network interruption, then reconnect or explicitly stop. Verify no
+   automatic repeated loads or playback on both phones.
+8. Test original FLAC, MP3 and WMA with the MP3 option if needed.
+
+## Verification scope
+
+The pure-Java SOAP mock server and position/end detection tests run in GitHub
+Actions before the Android build. Android SDK is not available in the authoring
+workspace: compilation of the full app, AirReceiver seek/volume behavior,
+notification controls, sleep/Doze behavior and end detection remain device tests.
+No gapless playback, external-player state ownership, background reconnect,
+shuffle-mode support or remote history/scrobble integration promised yet.

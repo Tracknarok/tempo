@@ -17,6 +17,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession.ControllerInfo
+import com.cappielloantonio.tempo.dlna.DlnaMode
+import com.cappielloantonio.tempo.dlna.DlnaPlayer
 import com.cappielloantonio.tempo.repository.AutomotiveRepository
 import com.cappielloantonio.tempo.ui.activity.MainActivity
 import com.cappielloantonio.tempo.util.Constants
@@ -28,7 +30,8 @@ import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 
 @UnstableApi
-class MediaService : MediaLibraryService(), SessionAvailabilityListener {
+class MediaService : MediaLibraryService(), SessionAvailabilityListener, DlnaMode.Controller {
+    private var dlnaPlayer: DlnaPlayer? = null
     private lateinit var automotiveRepository: AutomotiveRepository
     private lateinit var player: ExoPlayer
     private lateinit var castPlayer: CastPlayer
@@ -42,6 +45,7 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener {
         initializeCastPlayer()
         initializeMediaLibrarySession()
         initializePlayerListener()
+        DlnaMode.attach(this)
 
         setPlayer(
                 null,
@@ -62,6 +66,7 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener {
     }
 
     override fun onDestroy() {
+        DlnaMode.detach(this)
         releasePlayer()
         super.onDestroy()
     }
@@ -186,11 +191,82 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener {
         mediaLibrarySession.player = newPlayer
     }
 
+    override fun enable(port: Int, mp3: Boolean) {
+        if (dlnaPlayer != null) return
+        val old = mediaLibrarySession.player
+        if (old !== player) {
+            DlnaMode.update(false, false, "Déconnecte Chromecast avant d’activer DLNA.", -1)
+            return
+        }
+        if (!DlnaPlayer.supports(old.currentMediaItem)) {
+            DlnaMode.update(false, false, "Choisis une chanson Navidrome pour commencer.", -1)
+            return
+        }
+        val items = (0 until old.mediaItemCount).map { old.getMediaItemAt(it) }
+        val index = old.currentMediaItemIndex
+        val position = old.currentPosition
+        val autoplay = old.playWhenReady
+        val repeat = old.repeatMode
+        try {
+            val remote = DlnaPlayer(this, port, mp3)
+            dlnaPlayer = remote
+            old.pause()
+            old.stop()
+            remote.setMediaItems(items, index, position)
+            remote.repeatMode = repeat
+            remote.prepare()
+            mediaLibrarySession.player = remote
+            DlnaMode.update(true, false, "DLNA activé · utilise le lecteur Tempo.", -1)
+            if (autoplay) remote.play()
+        } catch (_: Exception) {
+            mediaLibrarySession.player = player
+            dlnaPlayer?.release()
+            dlnaPlayer = null
+            player.prepare()
+            if (autoplay) player.play()
+            DlnaMode.update(false, false, "DLNA indisponible : vérifie l’adresse privée et désactive Legacy.", -1)
+        }
+    }
+
+    override fun disable() {
+        val remote = dlnaPlayer ?: return
+        val items = (0 until remote.mediaItemCount).map { remote.getMediaItemAt(it) }
+        val index = remote.currentMediaItemIndex
+        val position = remote.currentPosition
+        val autoplay = remote.playWhenReady
+        val repeat = remote.repeatMode
+        remote.disconnect { success ->
+            if (success && dlnaPlayer === remote) {
+                try {
+                    // Switch the session before releasing the remote player.
+                    player.setMediaItems(items)
+                    if (items.isNotEmpty()) player.seekTo(index.coerceIn(0, items.lastIndex), position)
+                    player.repeatMode = repeat
+                    player.prepare()
+                    mediaLibrarySession.player = player
+                    dlnaPlayer = null
+                    remote.release()
+                    DlnaMode.update(false, false, "Lecture locale", -1)
+                    if (autoplay && items.isNotEmpty()) player.play()
+                } catch (_: Exception) {
+                    mediaLibrarySession.player = player
+                    dlnaPlayer = null
+                    remote.release()
+                    DlnaMode.update(false, false, "DLNA arrêté. Sélectionne à nouveau une piste locale.", -1)
+                }
+            }
+        }
+    }
+
+    override fun volume(delta: Int) { dlnaPlayer?.adjustVolume(delta) }
+
     private fun releasePlayer() {
         if (this::castPlayer.isInitialized) castPlayer.setSessionAvailabilityListener(null)
         if (this::castPlayer.isInitialized) castPlayer.release()
-        player.release()
         mediaLibrarySession.release()
+        dlnaPlayer?.release()
+        dlnaPlayer = null
+        player.release()
         automotiveRepository.deleteMetadata()
         clearListener()
     }
@@ -201,10 +277,10 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener {
             DefaultMediaSourceFactory(this).setDataSourceFactory(DownloadUtil.getDataSourceFactory(this))
 
     override fun onCastSessionAvailable() {
-        setPlayer(player, castPlayer)
+        if (dlnaPlayer == null) setPlayer(player, castPlayer)
     }
 
     override fun onCastSessionUnavailable() {
-        setPlayer(castPlayer, player)
+        if (dlnaPlayer == null) setPlayer(castPlayer, player)
     }
 }

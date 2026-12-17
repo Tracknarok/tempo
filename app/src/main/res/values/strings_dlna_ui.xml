@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dlna_ui_label">DLNA</string>
+    <string name="dlna_ui_inactive_description">Sortie audio : locale</string>
+    <string name="dlna_ui_active_description">Sortie audio : DLNA activé</string>
+</resources>

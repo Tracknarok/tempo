@@ -65,9 +65,27 @@ public final class DlnaClient {
     public String state() throws Exception {
         return value(xml(soap(avControl, AV, "GetTransportInfo", "")), "CurrentTransportState");
     }
-    public String position() throws Exception {
+    public static final class Position {
+        public final long positionMs;
+        public final long durationMs;
+        public final String positionText;
+        public final String durationText;
+        Position(String position, String duration) {
+            positionText = position;
+            durationText = duration;
+            positionMs = DlnaProgress.timeMs(position);
+            durationMs = DlnaProgress.timeMs(duration);
+        }
+    }
+
+    public Position positionInfo() throws Exception {
         Document doc = xml(soap(avControl, AV, "GetPositionInfo", ""));
-        return value(doc, "RelTime") + " / " + value(doc, "TrackDuration");
+        return new Position(value(doc, "RelTime"), value(doc, "TrackDuration"));
+    }
+
+    public String position() throws Exception {
+        Position p = positionInfo();
+        return p.positionText + " / " + p.durationText;
     }
     public int volume() throws Exception {
         return Integer.parseInt(value(xml(soap(rcControl, RC, "GetVolume",
@@ -77,6 +95,16 @@ public final class DlnaClient {
         if (volume < 0 || volume > 100) throw new IllegalArgumentException("Volume hors limites.");
         soap(rcControl, RC, "SetVolume", "<Channel>Master</Channel><DesiredVolume>"
                 + volume + "</DesiredVolume>");
+    }
+    public boolean muted() throws Exception {
+        String mute = value(xml(soap(rcControl, RC, "GetMute", "<Channel>Master</Channel>")), "CurrentMute");
+        if ("1".equals(mute) || "true".equalsIgnoreCase(mute)) return true;
+        if ("0".equals(mute) || "false".equalsIgnoreCase(mute)) return false;
+        throw new IOException("État muet DLNA inconnu.");
+    }
+    public void setMuted(boolean muted) throws Exception {
+        soap(rcControl, RC, "SetMute", "<Channel>Master</Channel><DesiredMute>"
+                + (muted ? "1" : "0") + "</DesiredMute>");
     }
     public void seek(int seconds) throws Exception {
         if (seconds < 0) throw new IllegalArgumentException("Position invalide.");

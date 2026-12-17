@@ -7,6 +7,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.ToggleButton;
 
@@ -26,6 +27,8 @@ import androidx.viewpager2.widget.ViewPager2;
 
 import com.cappielloantonio.tempo.R;
 import com.cappielloantonio.tempo.databinding.InnerFragmentPlayerControllerBinding;
+import com.cappielloantonio.tempo.dlna.DlnaMode;
+import com.cappielloantonio.tempo.dlna.DlnaModeDialog;
 import com.cappielloantonio.tempo.service.MediaService;
 import com.cappielloantonio.tempo.ui.activity.MainActivity;
 import com.cappielloantonio.tempo.ui.dialog.RatingDialog;
@@ -73,6 +76,7 @@ public class PlayerControllerFragment extends Fragment {
         playerBottomSheetViewModel = new ViewModelProvider(requireActivity()).get(PlayerBottomSheetViewModel.class);
 
         init();
+        DlnaMode.observe().observe(getViewLifecycleOwner(), status -> updateDlnaIndicator());
         initQuickActionView();
         initCoverLyricsSlideView();
         initMediaListenable();
@@ -87,6 +91,7 @@ public class PlayerControllerFragment extends Fragment {
         super.onStart();
         initializeBrowser();
         bindMediaController();
+        updateDlnaIndicator();
     }
 
     @Override
@@ -120,12 +125,21 @@ public class PlayerControllerFragment extends Fragment {
                             android.widget.Toast.LENGTH_SHORT).show();
                     return;
                 }
-                com.cappielloantonio.tempo.dlna.DlnaDialog.show(requireContext(), mediaBrowserListenableFuture.get());
+                DlnaModeDialog.show(requireContext(), getViewLifecycleOwner());
             } catch (Exception e) {
                 android.widget.Toast.makeText(requireContext(), "Lecteur indisponible",
                         android.widget.Toast.LENGTH_SHORT).show();
             }
         });
+    }
+
+    private void updateDlnaIndicator() {
+        if (bind == null) return;
+        boolean active = DlnaMode.current() != null && DlnaMode.current().active;
+        ImageView indicator = bind.getRoot().findViewById(R.id.player_dlna_indicator);
+        indicator.setImageResource(active ? R.drawable.dlna_indicator_on : R.drawable.dlna_indicator_off);
+        bind.getRoot().findViewById(R.id.player_dlna_button).setContentDescription(
+                getString(active ? R.string.dlna_ui_active_description : R.string.dlna_ui_inactive_description));
     }
 
     private void initQuickActionView() {
