@@ -13,17 +13,28 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.function.BooleanSupplier;
 
 /** Minimal, synchronous UPnP controller. Call only from a worker thread. */
 public final class DlnaClient {
     private static final String AV = "urn:schemas-upnp-org:service:AVTransport:1";
     private static final String RC = "urn:schemas-upnp-org:service:RenderingControl:1";
     private final URL description;
+    private final BooleanSupplier cancelled;
     private URL avControl;
     private URL rcControl;
     private String name;
 
-    public DlnaClient(URL description) { this.description = description; }
+    public DlnaClient(URL description) { this(description, () -> false); }
+    DlnaClient(URL description, BooleanSupplier cancelled) {
+        this.description = description;
+        this.cancelled = cancelled;
+    }
+
+    private void checkCancelled() throws java.io.InterruptedIOException {
+        if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted())
+            throw new java.io.InterruptedIOException("Session DLNA abandonnée.");
+    }
 
     public String discover() throws Exception {
         Document doc = xml(request(description, null, null));
@@ -128,7 +139,8 @@ public final class DlnaClient {
         return response;
     }
 
-    private static byte[] request(URL url, String action, String body) throws Exception {
+    private byte[] request(URL url, String action, String body) throws Exception {
+        checkCancelled();
         HttpURLConnection conn = (HttpURLConnection) url.openConnection(java.net.Proxy.NO_PROXY);
         conn.setConnectTimeout(4000);
         conn.setReadTimeout(6000);
@@ -142,9 +154,15 @@ public final class DlnaClient {
                 conn.setRequestProperty("SOAPAction", "\"" + action + "\"");
                 conn.setDoOutput(true);
                 conn.setFixedLengthStreamingMode(data.length);
-                try (OutputStream out = conn.getOutputStream()) { out.write(data); }
+                checkCancelled();
+                try (OutputStream out = conn.getOutputStream()) {
+                    checkCancelled();
+                    out.write(data);
+                }
             }
+            checkCancelled();
             int code = conn.getResponseCode();
+            checkCancelled();
             if (code < 200 || code >= 300) {
                 String detail = "";
                 try (InputStream err = conn.getErrorStream()) {
@@ -155,7 +173,11 @@ public final class DlnaClient {
                 } catch (Exception ignored) { }
                 throw new IOException("Réponse DLNA HTTP " + code + detail);
             }
-            try (InputStream in = conn.getInputStream()) { return read(in); }
+            try (InputStream in = conn.getInputStream()) {
+                byte[] response = read(in);
+                checkCancelled();
+                return response;
+            }
         } finally { conn.disconnect(); }
     }
 

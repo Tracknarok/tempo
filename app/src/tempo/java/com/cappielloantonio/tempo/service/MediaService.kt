@@ -228,6 +228,33 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener, DlnaMod
         }
     }
 
+    private fun restoreLocal(remote: DlnaPlayer, items: List<MediaItem>, index: Int,
+                             position: Long, repeat: Int, autoplay: Boolean, forced: Boolean) {
+        if (dlnaPlayer !== remote) return
+        try {
+            // Always start paused. Resume only if the remote Stop was confirmed
+            // and playback was active when the normal handoff began.
+            player.pause()
+            player.setMediaItems(items)
+            if (items.isNotEmpty()) player.seekTo(index.coerceIn(0, items.lastIndex), position)
+            player.repeatMode = repeat
+            player.prepare()
+            mediaLibrarySession.player = player
+            dlnaPlayer = null
+            remote.release()
+            DlnaMode.update(false, false,
+                    if (forced) "Lecture locale en pause · arrêt distant non confirmé."
+                    else "Lecture locale", -1)
+            if (!forced && autoplay && items.isNotEmpty()) player.play()
+        } catch (_: Exception) {
+            player.pause()
+            mediaLibrarySession.player = player
+            dlnaPlayer = null
+            remote.release()
+            DlnaMode.update(false, false, "Mode local sélectionné. Choisis à nouveau une piste.", -1)
+        }
+    }
+
     override fun disable() {
         val remote = dlnaPlayer ?: return
         val items = (0 until remote.mediaItemCount).map { remote.getMediaItemAt(it) }
@@ -236,26 +263,18 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener, DlnaMod
         val autoplay = remote.playWhenReady
         val repeat = remote.repeatMode
         remote.disconnect { success ->
-            if (success && dlnaPlayer === remote) {
-                try {
-                    // Switch the session before releasing the remote player.
-                    player.setMediaItems(items)
-                    if (items.isNotEmpty()) player.seekTo(index.coerceIn(0, items.lastIndex), position)
-                    player.repeatMode = repeat
-                    player.prepare()
-                    mediaLibrarySession.player = player
-                    dlnaPlayer = null
-                    remote.release()
-                    DlnaMode.update(false, false, "Lecture locale", -1)
-                    if (autoplay && items.isNotEmpty()) player.play()
-                } catch (_: Exception) {
-                    mediaLibrarySession.player = player
-                    dlnaPlayer = null
-                    remote.release()
-                    DlnaMode.update(false, false, "DLNA arrêté. Sélectionne à nouveau une piste locale.", -1)
-                }
-            }
+            if (success) restoreLocal(remote, items, index, position, repeat, autoplay, false)
         }
+    }
+
+    override fun forceDisable() {
+        val remote = dlnaPlayer ?: return
+        val items = (0 until remote.mediaItemCount).map { remote.getMediaItemAt(it) }
+        val index = remote.currentMediaItemIndex
+        val position = remote.currentPosition
+        val repeat = remote.repeatMode
+        if (!remote.abandonImmediately()) return
+        restoreLocal(remote, items, index, position, repeat, false, true)
     }
 
     override fun volume(delta: Int) { dlnaPlayer?.adjustVolume(delta) }

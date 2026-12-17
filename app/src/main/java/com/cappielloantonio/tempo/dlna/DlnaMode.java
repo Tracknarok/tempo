@@ -8,6 +8,7 @@ public final class DlnaMode {
     public interface Controller {
         void enable(int port, boolean mp3);
         void disable();
+        void forceDisable();
         void volume(int delta);
     }
 
@@ -42,5 +43,9 @@ public final class DlnaMode {
         else update(false, false, "Lance d'abord une chanson dans Tempo.", -1);
     }
     public static void disable() { if (controller != null) controller.disable(); }
+    public static void forceDisable() {
+        // The service owns the actual DLNA mode; no transport-status gate here.
+        if (controller != null) controller.forceDisable();
+    }
     public static void volume(int delta) { if (controller != null) controller.volume(delta); }
 }

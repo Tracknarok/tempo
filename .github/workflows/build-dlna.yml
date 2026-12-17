@@ -19,9 +19,10 @@ jobs:
       - name: Test DLNA transport
         run: |
           mkdir -p /tmp/dlna-test
-          javac -d /tmp/dlna-test app/src/main/java/com/cappielloantonio/tempo/dlna/DlnaClient.java app/src/main/java/com/cappielloantonio/tempo/dlna/DlnaProgress.java tests/DlnaClientTest.java tests/DlnaProgressTest.java
+          javac -d /tmp/dlna-test app/src/main/java/com/cappielloantonio/tempo/dlna/DlnaClient.java app/src/main/java/com/cappielloantonio/tempo/dlna/DlnaProgress.java app/src/main/java/com/cappielloantonio/tempo/dlna/DlnaRecovery.java tests/DlnaClientTest.java tests/DlnaProgressTest.java tests/DlnaRecoveryTest.java
           java -cp /tmp/dlna-test com.cappielloantonio.tempo.dlna.DlnaClientTest
           java -cp /tmp/dlna-test com.cappielloantonio.tempo.dlna.DlnaProgressTest
+          java -cp /tmp/dlna-test com.cappielloantonio.tempo.dlna.DlnaRecoveryTest
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
@@ -31,6 +32,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Tempo-DLNA-v2
+          name: Tempo-DLNA-v2.2
           path: app/build/outputs/apk/tempo/debug/*.apk
           if-no-files-found: error

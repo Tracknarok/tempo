@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.text.InputType;
+import android.view.View;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -71,7 +72,9 @@ public final class DlnaModeDialog {
         ScrollView scroll = new ScrollView(context);
         scroll.addView(content);
         AlertDialog dialog = new MaterialAlertDialogBuilder(context)
-                .setTitle("Sortie audio").setView(scroll).setNegativeButton("Fermer", null).create();
+                .setTitle("Sortie audio").setView(scroll)
+                .setNeutralButton("Retour local forcé", null)
+                .setNegativeButton("Fermer", null).create();
         Observer<DlnaMode.Status> observer = s -> {
             if (s == null) return;
             status.setText(s.message + (s.active && s.volume >= 0 ? "\nVolume : " + s.volume + "%" : ""));
@@ -79,11 +82,27 @@ public final class DlnaModeDialog {
             mode.setEnabled(!s.switching);
             port.setEnabled(!s.active && !s.switching);
             mp3.setEnabled(!s.active && !s.switching);
+            // The emergency action is in the fixed dialog footer, not in the scroll
+            // content, and remains usable during a pending network operation.
+            Button force = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+            force.setVisibility(s.active ? View.VISIBLE : View.GONE);
+            force.setEnabled(s.active);
             minus.setEnabled(s.active && !s.switching);
             plus.setEnabled(s.active && !s.switching);
         };
         dialog.setOnDismissListener(d -> DlnaMode.observe().removeObserver(observer));
         dialog.show();
+        DlnaMode.Status initial = DlnaMode.current();
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setVisibility(
+                initial != null && initial.active ? View.VISIBLE : View.GONE);
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v ->
+                new MaterialAlertDialogBuilder(context)
+                        .setTitle("Abandonner la session distante ?")
+                        .setMessage("Tempo repassera immédiatement en lecture locale, en pause, sans attendre AirReceiver. "
+                                + "Si le récepteur fonctionne encore, il peut continuer à jouer. Une commande déjà envoyée peut aussi se terminer.")
+                        .setNegativeButton("Annuler", null)
+                        .setPositiveButton("Revenir en pause", (d, w) -> DlnaMode.forceDisable())
+                        .show());
         DlnaMode.observe().observe(owner, observer);
     }
 

@@ -54,3 +54,25 @@ workspace: compilation of the full app, AirReceiver seek/volume behavior,
 notification controls, sleep/Doze behavior and end detection remain device tests.
 No gapless playback, external-player state ownership, background reconnect,
 shuffle-mode support or remote history/scrobble integration promised yet.
+
+## V2.1: recovery after an unreachable receiver
+
+If remote Stop cannot be confirmed, the setup dialog now offers **Forcer le retour
+local** after the failed request. The user must confirm that a still-running
+receiver might continue playing. The MediaSession returns to ExoPlayer with the
+current queue and last known position, but stays paused. No further remote Stop is
+queued after abandonment. Normal confirmed Stop keeps the original playback
+handoff. A new native transport command invalidates the previous recovery option.
+This test build has its own V2.1 app ID to keep the tested V2 installed.
+
+## V2.2: local escape hatch independent of receiver status
+
+A fixed **Retour local forcé** action appears in the audio-output dialog footer
+whenever the DLNA mode is selected, including while ordinary Stop is pending.
+It does not depend on receiving or even attempting Stop first. After explicit
+consent, the app invalidates pending callbacks, stops status polling, cancels
+queued operations, requests interruption of the network worker, and restores the
+local queue and last known position paused. The network client rejects subsequent
+requests from an abandoned session. A command that has already gone out on the
+network may still execute remotely. Normal return still attempts confirmed Stop
+and preserves autoplay. Test build package: com.cappielloantonio.tempo.dlna.v22.

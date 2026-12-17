@@ -63,6 +63,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
     private final List<Entry> queue = new ArrayList<>();
     private List<MediaItemData> timeline = new ArrayList<>();
     private final DlnaProgress completion = new DlnaProgress();
+    private final DlnaRecovery recovery = new DlnaRecovery();
     private final String baseUrl;
     private final Map<String, String> params;
     private final URL receiverUrl;
@@ -173,7 +174,9 @@ public final class DlnaPlayer extends SimpleBasePlayer {
     }
 
     private static ListenableFuture<?> done() { return Futures.immediateFuture(null); }
-    private void message(String text) { DlnaMode.update(true, disconnecting, text, volume); }
+    private void message(String text) {
+        DlnaMode.update(true, disconnecting, text, volume);
+    }
     private void updateWakeLock() {
         if (wantPlay && !released && !disconnecting) {
             if (!wakeLock.isHeld()) wakeLock.acquire(10 * 60 * 1000L);
@@ -195,7 +198,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
 
     private DlnaClient connect() throws Exception {
         if (receiver == null) {
-            DlnaClient client = new DlnaClient(receiverUrl);
+            DlnaClient client = new DlnaClient(receiverUrl, recovery::isAbandoned);
             client.discover();
             receiver = client;
         }
@@ -204,14 +207,15 @@ public final class DlnaPlayer extends SimpleBasePlayer {
 
     private interface Job<T> { T run() throws Exception; }
     private <T> void submit(Job<T> job, Consumer<T> success, Consumer<Exception> error) {
+        if (released || recovery.isAbandoned()) return;
         long ticket = ++generation;
         pending = true;
         io.execute(() -> {
-            if (ticket != generation) return;
+            if (ticket != generation || recovery.isAbandoned()) return;
             try {
                 T value = job.run();
                 main.post(() -> {
-                    if (released || ticket != generation) return;
+                    if (released || ticket != generation || recovery.isAbandoned()) return;
                     pending = false;
                     success.accept(value);
                     publish();
@@ -223,7 +227,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
                 workerPlaying = workerPlaying || loaded != null;
                 loaded = null;
                 main.post(() -> {
-                    if (released || ticket != generation) return;
+                    if (released || ticket != generation || recovery.isAbandoned()) return;
                     pending = false;
                     error.accept(e);
                     publish();
@@ -251,6 +255,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
     }
 
     private void reconcile(boolean explicitSeek, boolean stop) {
+        recovery.newTransportCommand();
         Entry e = current();
         final boolean playing = wantPlay && e != null && !stop;
         final long target = positionNow();
@@ -272,6 +277,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
         observedPlaying = false;
         markPosition(target);
         completion.reset();
+        message(playing ? "Jelly Star · communication…" : "Jelly Star · commande en cours…");
         submit(() -> {
             if (stop || e == null) { stopWorker(); return false; }
             if (!playing) {
@@ -529,7 +535,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
     }
 
     public void adjustVolume(int delta) {
-        if (released || disconnecting) return;
+        if (released || disconnecting || recovery.isStopFailed()) return;
         // Don't invalidate an in-flight Play/Seek/Stop operation.
         if (pending) { message("Commande en cours, réessaie le volume dans un instant."); return; }
         submit(() -> {
@@ -541,7 +547,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
     }
 
     @Override protected ListenableFuture<?> handleSetDeviceVolume(int value, int flags) {
-        if (!pending && !released && !disconnecting) {
+        if (!pending && !released && !disconnecting && !recovery.isStopFailed()) {
             submit(() -> {
                 DlnaClient c = connect(); c.setVolume(Math.max(0, Math.min(100, value))); return c.volume();
             }, v -> { volume = v; message("Jelly Star · volume " + v + "%"); },
@@ -552,7 +558,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
     @Override protected ListenableFuture<?> handleIncreaseDeviceVolume(int flags) { adjustVolume(5); return done(); }
     @Override protected ListenableFuture<?> handleDecreaseDeviceVolume(int flags) { adjustVolume(-5); return done(); }
     @Override protected ListenableFuture<?> handleSetDeviceMuted(boolean muted, int flags) {
-        if (!pending && !released && !disconnecting) {
+        if (!pending && !released && !disconnecting && !recovery.isStopFailed()) {
             submit(() -> {
                 DlnaClient c = connect(); c.setMuted(muted); return c.muted();
             }, v -> { this.muted = v; message(v ? "Jelly Star · muet" : "Jelly Star · son rétabli"); },
@@ -562,30 +568,63 @@ public final class DlnaPlayer extends SimpleBasePlayer {
     }
 
     public void disconnect(Consumer<Boolean> callback) {
-        if (disconnecting || released) return;
+        if (disconnecting || released || recovery.isAbandoned()) return;
+        markPosition(positionNow());
+        recovery.beginStop();
         disconnecting = true;
         wantPlay = false;
         observedPlaying = false;
+        completion.reset();
         updateWakeLock();
         message("Arrêt distant avant retour au lecteur local…");
         submit(() -> { stopWorker(); return true; }, ok -> {
             remoteLoaded = false;
+            recovery.stopConfirmed();
             state = Player.STATE_IDLE;
             callback.accept(true);
         }, error -> {
             disconnecting = false;
+            remoteLoaded = false; // no more status polling of an unconfirmed remote session
+            recovery.stopFailed();
             fail(error);
+            message("Arrêt distant non confirmé. Réessaie ou force le retour local en pause.");
             callback.accept(false);
         });
     }
 
+    /** Explicitly confirmed emergency handoff. No receiver response is required. */
+    public boolean abandonImmediately() {
+        if (released || recovery.isAbandoned()) return false;
+        markPosition(positionNow());
+        if (!recovery.abandon()) return false;
+        ++generation; // invalidate queued jobs and any completion callback already posted
+        pending = false;
+        disconnecting = false;
+        remoteLoaded = false;
+        wantPlay = false;
+        observedPlaying = false;
+        completion.reset();
+        main.removeCallbacks(ticker);
+        updateWakeLock();
+        return true;
+    }
+
     @Override protected ListenableFuture<?> handleRelease() {
+        if (released) return done();
         released = true;
         ++generation;
         main.removeCallbacks(ticker);
         updateWakeLock();
-        io.execute(() -> { try { stopWorker(); } catch (Exception ignored) { } });
-        io.shutdown();
+        // An explicitly abandoned session must not issue a delayed Stop to a receiver
+        // that might already be serving a new session.
+        if (recovery.shouldStopOnRelease()) {
+            io.execute(() -> { try { stopWorker(); } catch (Exception ignored) { } });
+            io.shutdown();
+        } else {
+            // Discard pending work and request interruption of the in-flight call.
+            // Cancellation is cooperative; a command already sent may complete remotely.
+            io.shutdownNow();
+        }
         return done();
     }
 }
