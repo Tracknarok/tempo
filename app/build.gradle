@@ -12,6 +12,7 @@ android {
 
         versionCode 26
         versionName '3.9.0'
+        manifestPlaceholders = [appLabel: '@string/app_name']
 
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
 
@@ -45,6 +46,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix ".dlna"
+            versionNameSuffix "-dlna1"
+            manifestPlaceholders = [appLabel: "Tempo DLNA"]
+        }
         release {
             shrinkResources true
             minifyEnabled true

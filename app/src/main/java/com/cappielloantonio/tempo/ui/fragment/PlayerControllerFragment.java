@@ -113,6 +113,19 @@ public class PlayerControllerFragment extends Fragment {
         playerQuickActionView = bind.getRoot().findViewById(R.id.player_quick_action_view);
         playerOpenQueueButton = bind.getRoot().findViewById(R.id.player_open_queue_button);
         playerTrackInfo = bind.getRoot().findViewById(R.id.player_info_track);
+        bind.getRoot().findViewById(R.id.player_dlna_button).setOnClickListener(view -> {
+            try {
+                if (mediaBrowserListenableFuture == null || !mediaBrowserListenableFuture.isDone()) {
+                    android.widget.Toast.makeText(requireContext(), "Lecteur en cours de connexion",
+                            android.widget.Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                com.cappielloantonio.tempo.dlna.DlnaDialog.show(requireContext(), mediaBrowserListenableFuture.get());
+            } catch (Exception e) {
+                android.widget.Toast.makeText(requireContext(), "Lecteur indisponible",
+                        android.widget.Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 
     private void initQuickActionView() {

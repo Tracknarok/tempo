@@ -1,0 +1,34 @@
+name: Build Tempo DLNA
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - dlna-v1
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Test DLNA transport
+        run: |
+          mkdir -p /tmp/dlna-test
+          javac -d /tmp/dlna-test app/src/main/java/com/cappielloantonio/tempo/dlna/DlnaClient.java tests/DlnaClientTest.java
+          java -cp /tmp/dlna-test com.cappielloantonio.tempo.dlna.DlnaClientTest
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Build APK
+        run: bash ./gradlew assembleTempoDebug
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tempo-DLNA-v1
+          path: app/build/outputs/apk/tempo/debug/*.apk
+          if-no-files-found: error
