@@ -90,3 +90,10 @@ Test build package: com.cappielloantonio.tempo.dlna.v23. In addition to the
 existing DLNA tests, CI checks a loopback HTTP server, cached and uncached reads,
 and that failed writes do not report stale success.
 The active DLNA output dialog and playback status messages now use English.
+
+### V2.3.1 (based on V2.3 stable)
+
+- Send DIDL-Lite metadata to the renderer with the existing stream URI: title, artist, album, cover, track number, duration and audio MIME type. Access to the cover uses the same local Navidrome account token as the stream. No new external service or network permission.
+- Lyrics use the in-process remote playback clock (updated by the existing DLNA transport sample), with a lifecycle-safe display ticker. No additional polling of the Jelly Star.
+- A separate package and artifact `Tempo-DLNA-v2.3.1` preserve the installed V2.3. Changes in V2.4 are not included.
+- Artwork and metadata display depend on the receiver implementation; synchronized lyrics require timed lyrics available from the server. Hardware testing is required.

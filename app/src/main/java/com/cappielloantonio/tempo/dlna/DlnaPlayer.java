@@ -127,14 +127,37 @@ public final class DlnaPlayer extends SimpleBasePlayer {
         }
     }
 
-    private String streamUrl(Entry e) {
-        if (!supports(e.item)) throw new IllegalArgumentException("Seuls les morceaux de Navidrome sont pris en charge.");
-        Uri.Builder uri = Uri.parse(baseUrl + "stream").buildUpon();
+    private Uri.Builder authenticatedUrl(String endpoint) {
+        Uri.Builder uri = Uri.parse(baseUrl + endpoint).buildUpon();
         for (String key : new String[]{"u", "t", "s", "v", "c"})
             if (params.get(key) != null) uri.appendQueryParameter(key, params.get(key));
+        return uri;
+    }
+
+    private String streamUrl(Entry e) {
+        if (!supports(e.item)) throw new IllegalArgumentException("Seuls les morceaux de Navidrome sont pris en charge.");
+        Uri.Builder uri = authenticatedUrl("stream");
         uri.appendQueryParameter("id", e.item.mediaId);
         uri.appendQueryParameter("format", mp3 ? "mp3" : "raw");
         return uri.build().toString();
+    }
+
+    private String trackMetadata(Entry e, String url) {
+        androidx.media3.common.MediaMetadata m = e.item.mediaMetadata;
+        Bundle extras = m.extras;
+        String coverId = extras.getString("coverArtId");
+        String cover = coverId == null || coverId.isEmpty() ? null :
+                authenticatedUrl("getCoverArt").appendQueryParameter("id", coverId)
+                        .appendQueryParameter("size", "500").build().toString();
+        return DlnaMetadata.musicTrack(e.item.mediaId, m.title, m.artist, m.albumTitle,
+                cover, url, DlnaMetadata.mimeType(mp3, extras.getString("contentType"),
+                        extras.getString("suffix")), e.duration, extras.getInt("track", 0));
+    }
+
+    /** Same main-thread clock as the remote player, without another network request. */
+    public long lyricsPositionMs(String mediaId, long fallback) {
+        Entry e = current();
+        return !released && e != null && e.item.mediaId.equals(mediaId) ? positionNow() : fallback;
     }
 
     private Entry current() { return index >= 0 && index < queue.size() ? queue.get(index) : null; }
@@ -260,11 +283,16 @@ public final class DlnaPlayer extends SimpleBasePlayer {
         final boolean playing = wantPlay && e != null && !stop;
         final long target = positionNow();
         final String url;
+        final String metadata;
         try {
             if (e != null && (playing || explicitSeek)) {
                 checkServer();
                 url = streamUrl(e);
-            } else url = null;
+                metadata = trackMetadata(e, url);
+            } else {
+                url = null;
+                metadata = "";
+            }
         } catch (Exception ex) {
             fail(ex);
             submit(() -> { stopWorker(); return 0; }, x -> {}, this::fail);
@@ -294,7 +322,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
                 loaded = e.uid;
                 ownsRemote = true;
                 workerPlaying = false;
-                client.load(url);
+                client.load(url, metadata);
                 client.play();
                 workerPlaying = true;
                 if (target > 0) {

@@ -55,6 +55,8 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
     private final MutableLiveData<ArtistID3> liveArtist = new MutableLiveData<>(null);
     private final MutableLiveData<List<Child>> instantMix = new MutableLiveData<>(null);
     private boolean lyricsSyncState = true;
+    private long lyricsRequest;
+    private String lyricsMediaId;
 
 
     public PlayerBottomSheetViewModel(@NonNull Application application) {
@@ -139,13 +141,28 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
         return lyricsListLiveData;
     }
 
+    public String getLyricsMediaId() {
+        return lyricsMediaId;
+    }
+
     public void refreshMediaInfo(LifecycleOwner owner, Child media) {
+        final long request = ++lyricsRequest;
+        final String id = media.getId();
+        lyricsMediaId = null;
+        lyricsListLiveData.setValue(null);
+        lyricsLiveData.setValue(null);
         if (OpenSubsonicExtensionsUtil.isSongLyricsExtensionAvailable()) {
-            openRepository.getLyricsBySongId(media.getId()).observe(owner, lyricsListLiveData::postValue);
-            lyricsLiveData.postValue(null);
+            openRepository.getLyricsBySongId(id).observe(owner, lyrics -> {
+                if (request != lyricsRequest) return;
+                lyricsMediaId = id;
+                lyricsListLiveData.setValue(lyrics);
+            });
         } else {
-            songRepository.getSongLyrics(media).observe(owner, lyricsLiveData::postValue);
-            lyricsListLiveData.postValue(null);
+            songRepository.getSongLyrics(media).observe(owner, lyrics -> {
+                if (request != lyricsRequest) return;
+                lyricsMediaId = id;
+                lyricsLiveData.setValue(lyrics);
+            });
         }
     }
 

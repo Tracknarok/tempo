@@ -191,6 +191,9 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener, DlnaMod
         mediaLibrarySession.player = newPlayer
     }
 
+    override fun lyricsPositionMs(mediaId: String, fallback: Long): Long =
+        dlnaPlayer?.lyricsPositionMs(mediaId, fallback) ?: fallback
+
     override fun enable(port: Int, mp3: Boolean) {
         if (dlnaPlayer != null) return
         val old = mediaLibrarySession.player

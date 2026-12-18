@@ -66,8 +66,14 @@ public final class DlnaClient {
     }
 
     public void load(String url) throws Exception {
+        load(url, "");
+    }
+
+    /** DIDL-Lite is an XML string inside a SOAP XML string, so escape both levels. */
+    public void load(String url, String metadata) throws Exception {
         soap(avControl, AV, "SetAVTransportURI",
-                "<CurrentURI>" + escape(url) + "</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>");
+                "<CurrentURI>" + escape(url) + "</CurrentURI><CurrentURIMetaData>"
+                        + escape(metadata) + "</CurrentURIMetaData>");
     }
 
     public void play() throws Exception { soap(avControl, AV, "Play", "<Speed>1</Speed>"); }

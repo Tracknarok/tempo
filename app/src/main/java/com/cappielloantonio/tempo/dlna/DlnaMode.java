@@ -10,6 +10,7 @@ public final class DlnaMode {
         void disable();
         void forceDisable();
         void volume(int delta);
+        default long lyricsPositionMs(String mediaId, long fallback) { return fallback; }
     }
 
     public static final class Status {
@@ -46,6 +47,9 @@ public final class DlnaMode {
     public static void forceDisable() {
         // The service owns the actual DLNA mode; no transport-status gate here.
         if (controller != null) controller.forceDisable();
+    }
+    public static long lyricsPositionMs(String mediaId, long fallback) {
+        return controller == null ? fallback : controller.lyricsPositionMs(mediaId, fallback);
     }
     public static void volume(int delta) { if (controller != null) controller.volume(delta); }
 }

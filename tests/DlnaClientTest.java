@@ -49,6 +49,33 @@ public class DlnaClientTest {
             client.load("http://192.0.2.10:4533/rest/stream?id=123&t=abc&s=xyz");
             require(action.get().equals("\"" + AV + "#SetAVTransportURI\""));
             require(body.get().contains("id=123&amp;t=abc&amp;s=xyz"));
+            String url = "http://192.0.2.10:4533/rest/stream?id=123&t=abc&s=xyz";
+            String art = "http://192.0.2.10:4533/rest/getCoverArt?id=art&t=abc&s=xyz";
+            String title = "Песня & <Live> \"Été\"";
+            String didl = DlnaMetadata.musicTrack("123", title, "A & B", "Album", art,
+                    url, DlnaMetadata.mimeType(true, "audio/x-ms-wma", "wma"), 182000, 2);
+            client.load(url, didl);
+            javax.xml.parsers.DocumentBuilderFactory factory = javax.xml.parsers.DocumentBuilderFactory.newInstance();
+            factory.setNamespaceAware(true);
+            org.w3c.dom.Document soap = factory.newDocumentBuilder().parse(
+                    new ByteArrayInputStream(body.get().getBytes(StandardCharsets.UTF_8)));
+            require(soap.getElementsByTagNameNS("*", "CurrentURI").item(0).getTextContent().equals(url));
+            String metadata = soap.getElementsByTagNameNS("*", "CurrentURIMetaData").item(0).getTextContent();
+            require(metadata.equals(didl));
+            org.w3c.dom.Document music = factory.newDocumentBuilder().parse(
+                    new ByteArrayInputStream(metadata.getBytes(StandardCharsets.UTF_8)));
+            require(music.getElementsByTagNameNS("*", "title").item(0).getTextContent().equals(title));
+            require(music.getElementsByTagNameNS("*", "artist").item(0).getTextContent().equals("A & B"));
+            require(music.getElementsByTagNameNS("*", "album").item(0).getTextContent().equals("Album"));
+            require(music.getElementsByTagNameNS("*", "albumArtURI").item(0).getTextContent().equals(art));
+            require(music.getElementsByTagNameNS("*", "res").item(0).getTextContent().equals(url));
+            org.w3c.dom.Element res = (org.w3c.dom.Element) music.getElementsByTagNameNS("*", "res").item(0);
+            require(res.getAttribute("protocolInfo").equals("http-get:*:audio/mpeg:*"));
+            require(res.getAttribute("duration").equals("00:03:02"));
+            require(DlnaMetadata.mimeType(false, null, "FLAC").equals("audio/flac"));
+            require(DlnaMetadata.mimeType(false, "audio/x-ms-wma", "wma").equals("audio/x-ms-wma"));
+            require(DlnaMetadata.musicTrack("1", null, null, null, null, url, "*", 0, 0).contains("<dc:title>1</dc:title>"));
+            require(!DlnaMetadata.musicTrack("1", "x", null, null, null, url, "*", 0, 0).contains("albumArtURI"));
             client.play();
             require(action.get().endsWith("#Play\""));
             client.pause();
