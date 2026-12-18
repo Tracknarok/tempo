@@ -202,7 +202,7 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener, DlnaMod
             return
         }
         if (!DlnaPlayer.supports(old.currentMediaItem)) {
-            DlnaMode.update(false, false, "Choisis une chanson Navidrome pour commencer.", -1)
+            DlnaMode.update(false, false, "Choose a Navidrome track to start.", -1)
             return
         }
         val items = (0 until old.mediaItemCount).map { old.getMediaItemAt(it) }
@@ -210,6 +210,7 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener, DlnaMod
         val position = old.currentPosition
         val autoplay = old.playWhenReady
         val repeat = old.repeatMode
+        val shuffle = old.shuffleModeEnabled
         try {
             val remote = DlnaPlayer(this, port, mp3)
             dlnaPlayer = remote
@@ -217,6 +218,7 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener, DlnaMod
             old.stop()
             remote.setMediaItems(items, index, position)
             remote.repeatMode = repeat
+            remote.shuffleModeEnabled = shuffle
             remote.prepare()
             mediaLibrarySession.player = remote
             DlnaMode.update(true, false, "DLNA enabled · use Tempo playback controls.", -1)
@@ -241,6 +243,7 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener, DlnaMod
             player.setMediaItems(items)
             if (items.isNotEmpty()) player.seekTo(index.coerceIn(0, items.lastIndex), position)
             player.repeatMode = repeat
+            player.shuffleModeEnabled = remote.shuffleModeEnabled
             player.prepare()
             mediaLibrarySession.player = player
             dlnaPlayer = null

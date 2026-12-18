@@ -24,6 +24,9 @@ import com.cappielloantonio.tempo.subsonic.models.AlbumID3;
 import com.cappielloantonio.tempo.subsonic.models.ArtistID3;
 import com.cappielloantonio.tempo.subsonic.models.Child;
 import com.cappielloantonio.tempo.subsonic.models.LyricsList;
+import com.cappielloantonio.tempo.subsonic.models.StructuredLyrics;
+import com.cappielloantonio.tempo.subsonic.models.Line;
+import com.cappielloantonio.tempo.lyrics.LyricsTiming;
 import com.cappielloantonio.tempo.subsonic.models.PlayQueue;
 import com.cappielloantonio.tempo.util.Constants;
 import com.cappielloantonio.tempo.util.DownloadUtil;
@@ -145,25 +148,80 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
         return lyricsMediaId;
     }
 
-    public void refreshMediaInfo(LifecycleOwner owner, Child media) {
-        final long request = ++lyricsRequest;
-        final String id = media.getId();
+    private static boolean hasTimedLyrics(LyricsList list) {
+        if (list == null || list.getStructuredLyrics() == null) return false;
+        for (StructuredLyrics lyrics : list.getStructuredLyrics()) {
+            if (lyrics == null || lyrics.getLine() == null) continue;
+            List<Long> starts = new java.util.ArrayList<>();
+            for (Line line : lyrics.getLine())
+                starts.add(line == null || line.getStart() == null ? null : line.getStart().longValue());
+            if (LyricsTiming.hasTimestamps(starts, lyrics.getSynced())) return true;
+        }
+        return false;
+    }
+
+    private static LyricsList parseLrc(String text) {
+        List<LyricsTiming.Cue> cues = LyricsTiming.parse(text);
+        if (cues.isEmpty()) return null;
+        List<Line> lines = new java.util.ArrayList<>();
+        for (LyricsTiming.Cue cue : cues) {
+            if (cue.ms > Integer.MAX_VALUE) continue;
+            Line line = new Line();
+            line.setStart((int) cue.ms);
+            line.setValue(cue.text);
+            lines.add(line);
+        }
+        if (lines.isEmpty()) return null;
+        StructuredLyrics lyrics = new StructuredLyrics();
+        lyrics.setSynced(true);
+        lyrics.setLine(lines);
+        LyricsList result = new LyricsList();
+        result.setStructuredLyrics(java.util.Collections.singletonList(lyrics));
+        return result;
+    }
+
+    public void clearLyrics() {
+        ++lyricsRequest;
         lyricsMediaId = null;
         lyricsListLiveData.setValue(null);
         lyricsLiveData.setValue(null);
-        if (OpenSubsonicExtensionsUtil.isSongLyricsExtensionAvailable()) {
-            openRepository.getLyricsBySongId(id).observe(owner, lyrics -> {
-                if (request != lyricsRequest) return;
-                lyricsMediaId = id;
+    }
+
+    public void refreshLyrics(LifecycleOwner owner, String id, String artist, String title) {
+        final long request = ++lyricsRequest;
+        lyricsMediaId = null;
+        lyricsListLiveData.setValue(null);
+        lyricsLiveData.setValue(null);
+        // Try the real endpoint even when the cached extensions list is stale.
+        openRepository.getLyricsBySongId(id).observe(owner, lyrics -> {
+            if (request != lyricsRequest) return;
+            lyricsMediaId = id;
+            if (hasTimedLyrics(lyrics)) {
                 lyricsListLiveData.setValue(lyrics);
-            });
-        } else {
-            songRepository.getSongLyrics(media).observe(owner, lyrics -> {
+                return;
+            }
+            // Some servers expose raw LRC through the structured endpoint without time fields.
+            if (lyrics != null && lyrics.getStructuredLyrics() != null) {
+                for (StructuredLyrics layer : lyrics.getStructuredLyrics()) {
+                    if (layer == null || layer.getLine() == null) continue;
+                    StringBuilder text = new StringBuilder();
+                    for (Line line : layer.getLine()) if (line != null) text.append(line.getValue()).append("\n");
+                    LyricsList parsed = parseLrc(text.toString());
+                    if (parsed != null) {
+                        lyricsListLiveData.setValue(parsed);
+                        return;
+                    }
+                }
+            }
+            lyricsListLiveData.setValue(lyrics);
+            if (artist == null || title == null) return;
+            songRepository.getSongLyrics(artist, title).observe(owner, plain -> {
                 if (request != lyricsRequest) return;
-                lyricsMediaId = id;
-                lyricsLiveData.setValue(lyrics);
+                LyricsList parsed = parseLrc(plain);
+                if (parsed != null) lyricsListLiveData.setValue(parsed);
+                else lyricsLiveData.setValue(plain);
             });
-        }
+        });
     }
 
     public LiveData<Child> getLiveMedia() {

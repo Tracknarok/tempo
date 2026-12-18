@@ -65,6 +65,24 @@ public final class DlnaClient {
         return null;
     }
 
+    static final class MusicServerUnavailable extends IOException {
+        MusicServerUnavailable() { super("Music server unavailable."); }
+    }
+
+    /** Check the source, not just the renderer, before requesting playback. */
+    void checkMusicServer(URL ping) throws MusicServerUnavailable {
+        try {
+            Element root = xml(request(ping, null, null)).getDocumentElement();
+            if (!"subsonic-response".equals(root.getLocalName())
+                    || !"ok".equals(root.getAttribute("status"))) {
+                throw new IOException("Subsonic ping failed.");
+            }
+        } catch (Exception e) {
+            // Do not expose authenticated URLs or credentials in error messages.
+            throw new MusicServerUnavailable();
+        }
+    }
+
     public void load(String url) throws Exception {
         load(url, "");
     }
@@ -74,6 +92,13 @@ public final class DlnaClient {
         soap(avControl, AV, "SetAVTransportURI",
                 "<CurrentURI>" + escape(url) + "</CurrentURI><CurrentURIMetaData>"
                         + escape(metadata) + "</CurrentURIMetaData>");
+    }
+
+    /** Optional AVTransport operation. Never retry automatically on an uncertain response. */
+    public void nextUri(String url, String metadata) throws Exception {
+        soap(avControl, AV, "SetNextAVTransportURI",
+                "<NextURI>" + escape(url) + "</NextURI><NextURIMetaData>"
+                        + escape(metadata) + "</NextURIMetaData>");
     }
 
     public void play() throws Exception { soap(avControl, AV, "Play", "<Speed>1</Speed>"); }
@@ -87,7 +112,9 @@ public final class DlnaClient {
         public final long durationMs;
         public final String positionText;
         public final String durationText;
-        Position(String position, String duration) {
+        public final String trackUri;
+        Position(String position, String duration, String trackUri) {
+            this.trackUri = trackUri;
             positionText = position;
             durationText = duration;
             positionMs = DlnaProgress.timeMs(position);
@@ -97,7 +124,7 @@ public final class DlnaClient {
 
     public Position positionInfo() throws Exception {
         Document doc = xml(soap(avControl, AV, "GetPositionInfo", ""));
-        return new Position(value(doc, "RelTime"), value(doc, "TrackDuration"));
+        return new Position(value(doc, "RelTime"), value(doc, "TrackDuration"), value(doc, "TrackURI"));
     }
 
     public String position() throws Exception {

@@ -7,6 +7,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.widget.Toast;
 import androidx.media3.common.C;
 import androidx.media3.common.DeviceInfo;
 import androidx.media3.common.MediaItem;
@@ -41,7 +42,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
                     Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
                     Player.COMMAND_GET_TIMELINE, Player.COMMAND_GET_METADATA,
                     Player.COMMAND_SET_MEDIA_ITEM, Player.COMMAND_CHANGE_MEDIA_ITEMS,
-                    Player.COMMAND_SET_REPEAT_MODE, Player.COMMAND_RELEASE).build();
+                    Player.COMMAND_SET_REPEAT_MODE, Player.COMMAND_SET_SHUFFLE_MODE, Player.COMMAND_RELEASE).build();
     private static final Player.Commands VOLUME_COMMANDS = COMMANDS.buildUpon()
             .addAll(Player.COMMAND_GET_DEVICE_VOLUME, Player.COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS,
                     Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS).build();
@@ -70,6 +71,11 @@ public final class DlnaPlayer extends SimpleBasePlayer {
     private final boolean mp3;
     private int index;
     private int repeat = Player.REPEAT_MODE_OFF;
+    private boolean shuffle;
+    private List<Entry> unshuffled;
+    private final DlnaListening listening = new DlnaListening();
+    private final boolean submitHistory;
+    private final boolean prequeueEnabled;
     private int state = Player.STATE_IDLE;
     private int volume = -1;
     private boolean muted;
@@ -88,6 +94,11 @@ public final class DlnaPlayer extends SimpleBasePlayer {
     // Worker-only receiver and item identity. Never access from the main thread.
     private DlnaClient receiver;
     private Object loaded;
+    private String loadedUri;
+    private Entry prequeued;
+    private String prequeuedUri;
+    private Object prequeueAttempted;
+    private boolean prequeueUnsupported;
     private boolean workerPlaying;
     private boolean ownsRemote;
     private long lastVolumeQuery;
@@ -106,6 +117,10 @@ public final class DlnaPlayer extends SimpleBasePlayer {
                 || params.get("u") == null) throw new IllegalArgumentException("Disable Legacy authentication.");
         receiverUrl = new URL("http", parsed.getHost(), port, "/");
         this.mp3 = mp3;
+        submitHistory = context.getSharedPreferences("dlna_v2", Context.MODE_PRIVATE)
+                .getBoolean("submitHistory", false);
+        prequeueEnabled = context.getSharedPreferences("dlna_v2", Context.MODE_PRIVATE)
+                .getBoolean("prequeue", false);
         PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "TempoDLNA:remote");
         wakeLock.setReferenceCounted(false);
@@ -187,7 +202,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
 
     @Override protected State getState() {
         State.Builder b = new State.Builder().setAvailableCommands(volume < 0 ? COMMANDS : VOLUME_COMMANDS)
-                .setPlaylist(timeline).setRepeatMode(repeat)
+                .setPlaylist(timeline).setRepeatMode(repeat).setShuffleModeEnabled(shuffle)
                 .setPlaybackState(queue.isEmpty() ? Player.STATE_IDLE : state)
                 .setPlayWhenReady(wantPlay, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
                 .setDeviceInfo(DEVICE).setDeviceVolume(Math.max(0, volume)).setIsDeviceMuted(muted)
@@ -215,6 +230,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
         observedPlaying = false;
         remoteLoaded = false;
         completion.reset();
+        listening.reset();
         markPosition(pos);
         rebuildTimeline();
     }
@@ -249,6 +265,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
                 // possibility of an active session so an explicit Stop still works.
                 workerPlaying = workerPlaying || loaded != null;
                 loaded = null;
+                loadedUri = null;
                 main.post(() -> {
                     if (released || ticket != generation || recovery.isAbandoned()) return;
                     pending = false;
@@ -266,19 +283,34 @@ public final class DlnaPlayer extends SimpleBasePlayer {
         state = current() == null ? Player.STATE_IDLE : Player.STATE_READY;
         markPosition(oldPosition);
         completion.reset();
+        remoteLoaded = false;
         // Never leak reusable credentials or authenticated URLs in the UI/log.
-        message("DLNA: command not confirmed. Retry or return to local playback.");
+        if (e instanceof DlnaClient.MusicServerUnavailable) {
+            String text = "Music server unavailable. Playback paused.";
+            message(text);
+            Toast.makeText(App.getContext(), text, Toast.LENGTH_SHORT).show();
+        } else message("DLNA: command not confirmed. Retry or return to local playback.");
     }
 
     private void stopWorker() throws Exception {
-        if (ownsRemote) connect().stop();
+        if (ownsRemote) {
+            if (prequeued != null) {
+                try { connect().nextUri("", ""); } catch (Exception ignored) {}
+            }
+            connect().stop();
+        }
         loaded = null;
+        loadedUri = null;
+        prequeued = null;
+        prequeuedUri = null;
+        prequeueAttempted = null;
         workerPlaying = false;
         ownsRemote = false;
     }
 
     private void reconcile(boolean explicitSeek, boolean stop) {
         recovery.newTransportCommand();
+        listening.interrupt();
         Entry e = current();
         final boolean playing = wantPlay && e != null && !stop;
         final long target = positionNow();
@@ -308,6 +340,24 @@ public final class DlnaPlayer extends SimpleBasePlayer {
         message(playing ? "Jelly Star · connecting…" : "Jelly Star · sending command…");
         submit(() -> {
             if (stop || e == null) { stopWorker(); return false; }
+            if (prequeued != null) {
+                try { connect().nextUri("", ""); }
+                catch (Exception uncertain) {
+                    try { stopWorker(); } catch (Exception ignored) {}
+                    throw uncertain;
+                }
+                prequeued = null;
+                prequeuedUri = null;
+            }
+            if (playing || explicitSeek) {
+                try {
+                    connect().checkMusicServer(new URL(authenticatedUrl("ping")
+                            .appendQueryParameter("f", "xml").build().toString()));
+                } catch (DlnaClient.MusicServerUnavailable unavailable) {
+                    try { stopWorker(); } catch (Exception ignored) { }
+                    throw unavailable;
+                }
+            }
             if (!playing) {
                 if (ownsRemote && loaded != e.uid) stopWorker();
                 else if (loaded == e.uid) {
@@ -323,6 +373,8 @@ public final class DlnaPlayer extends SimpleBasePlayer {
                 ownsRemote = true;
                 workerPlaying = false;
                 client.load(url, metadata);
+                loadedUri = url;
+                prequeueAttempted = null;
                 client.play();
                 workerPlaying = true;
                 if (target > 0) {
@@ -355,6 +407,14 @@ public final class DlnaPlayer extends SimpleBasePlayer {
         long position = -1, duration = -1;
         int volume = -1;
         Boolean muted;
+        Entry advanced;
+    }
+
+    private Entry upcoming() {
+        if (queue.size() < 2 || repeat == Player.REPEAT_MODE_ONE) return null;
+        int next = index + 1;
+        if (next >= queue.size()) next = repeat == Player.REPEAT_MODE_ALL ? 0 : -1;
+        return next < 0 ? null : queue.get(next);
     }
 
     private void tick() {
@@ -362,21 +422,83 @@ public final class DlnaPlayer extends SimpleBasePlayer {
         updateWakeLock();
         if (!pending && !disconnecting && remoteLoaded && current() != null) {
             Entry polled = current();
+            final Entry next = prequeueEnabled && wantPlay ? upcoming() : null;
+            String candidateUrl = null, candidateMeta = null;
+            if (next != null && supports(next.item)) {
+                try { checkServer(); candidateUrl = streamUrl(next); candidateMeta = trackMetadata(next, candidateUrl); }
+                catch (Exception ignored) {}
+            }
+            final String nextUrl = candidateUrl, nextMeta = candidateMeta;
             submit(() -> {
                 Sample sample = new Sample();
                 DlnaClient c = connect();
                 sample.state = c.state();
-                if ("STOPPED".equals(sample.state) || "NO_MEDIA_PRESENT".equals(sample.state)) {
-                    workerPlaying = false;
-                    // Next Play after EOF should reload rather than restart an uncertain URI.
-                    loaded = null;
-                } else if ("PAUSED_PLAYBACK".equals(sample.state)) workerPlaying = false;
-                else if ("PLAYING".equals(sample.state)) { workerPlaying = true; loaded = polled.uid; }
+                DlnaClient.Position p = null;
                 try {
-                    DlnaClient.Position p = c.positionInfo();
+                    p = c.positionInfo();
                     sample.position = p.positionMs;
                     sample.duration = p.durationMs;
                 } catch (Exception ignored) { }
+                if (prequeued != null && p != null && "PLAYING".equals(sample.state)
+                        && prequeuedUri.equals(p.trackUri)) {
+                    if (next != prequeued) {
+                        stopWorker();
+                        throw new java.io.IOException("The queued successor changed.");
+                    }
+                    sample.advanced = prequeued;
+                    loaded = prequeued.uid;
+                    loadedUri = prequeuedUri;
+                    prequeued = null;
+                    prequeuedUri = null;
+                    prequeueAttempted = null;
+                    workerPlaying = true;
+                } else {
+                    if (prequeued != null && next != prequeued) {
+                        try { c.nextUri("", ""); }
+                        catch (Exception uncertain) {
+                            try { stopWorker(); } catch (Exception ignored) {}
+                            throw uncertain;
+                        }
+                        prequeued = null;
+                        prequeuedUri = null;
+                    }
+                    if ("STOPPED".equals(sample.state) || "NO_MEDIA_PRESENT".equals(sample.state)) {
+                        workerPlaying = false;
+                        loaded = null;
+                    } else if ("PAUSED_PLAYBACK".equals(sample.state)) workerPlaying = false;
+                    else if ("PLAYING".equals(sample.state)) {
+                        workerPlaying = true;
+                        loaded = polled.uid;
+                        // Never prequeue without an exact URI echo, or repeatedly on unsupported receivers.
+                        if (nextUrl != null && !prequeueUnsupported && prequeueAttempted != polled.uid
+                                && p != null && loadedUri != null && loadedUri.equals(p.trackUri)
+                                && p.durationMs > 0 && p.positionMs >= 0
+                                && p.durationMs - p.positionMs <= 15000 && p.durationMs - p.positionMs >= 2000) {
+                            prequeueAttempted = polled.uid;
+                            try {
+                                c.checkMusicServer(new URL(authenticatedUrl("ping").appendQueryParameter("f", "xml").build().toString()));
+                                c.nextUri(nextUrl, nextMeta);
+                                prequeued = next;
+                                prequeuedUri = nextUrl;
+                            } catch (DlnaClient.MusicServerUnavailable unavailable) {
+                                try { stopWorker(); } catch (Exception ignored) {}
+                                throw unavailable;
+                            } catch (Exception unsupported) {
+                                // A timeout cannot prove that the Next URI was rejected; clear it or stop.
+                                prequeueUnsupported = true;
+                                try { c.nextUri("", ""); }
+                                catch (Exception ignored) {
+                                    // Explicit UPnP action-not-supported leaves no queued URI.
+                                    String detail = unsupported.getMessage();
+                                    if (detail == null || !(detail.contains("UPnP 401") || detail.contains("refusée : 401"))) {
+                                        try { stopWorker(); } catch (Exception ignoredStop) {}
+                                        throw unsupported;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 long now = SystemClock.elapsedRealtime();
                 if (lastVolumeQuery == 0 || now - lastVolumeQuery > 10000) {
                     lastVolumeQuery = now;
@@ -385,8 +507,10 @@ public final class DlnaPlayer extends SimpleBasePlayer {
                 }
                 return sample;
             }, this::applySample, error -> {
-                if (++failures >= 2) { remoteLoaded = false; fail(error); }
-                else message("Jelly Star · reconnecting");
+                if (error instanceof DlnaClient.MusicServerUnavailable || prequeueEnabled || ++failures >= 2) {
+                    remoteLoaded = false;
+                    fail(error);
+                } else message("Jelly Star · reconnecting");
             });
         }
         main.postDelayed(ticker, wantPlay ? 1000 : 3000);
@@ -395,6 +519,16 @@ public final class DlnaPlayer extends SimpleBasePlayer {
     private void applySample(Sample sample) {
         failures = 0;
         long now = SystemClock.elapsedRealtime();
+        if (sample.advanced != null) {
+            int destination = queue.indexOf(sample.advanced);
+            if (destination < 0 || upcoming() != sample.advanced) {
+                fail(new java.io.IOException("Playlist changed during prequeue."));
+                submit(() -> { stopWorker(); return true; }, x -> {}, this::fail);
+                return;
+            }
+            select(destination, Math.max(0, sample.position));
+            remoteLoaded = true;
+        }
         if (sample.volume >= 0 && sample.volume <= 100) volume = sample.volume;
         if (sample.muted != null) muted = sample.muted;
         if (sample.duration > 0 && Math.abs(sample.duration - duration) > 1000) {
@@ -407,7 +541,19 @@ public final class DlnaPlayer extends SimpleBasePlayer {
             observedPlaying = true;
             if (wantPlay) {
                 state = Player.STATE_READY;
-                if (sample.position >= 0) completion.sample(sample.position, duration, now);
+                if (sample.position >= 0) {
+                    completion.sample(sample.position, duration, now);
+                    Entry entry = current();
+                    if (entry != null && submitHistory && supports(entry.item)) {
+                        if (listening.sample(sample.position, duration, now)) {
+                            try {
+                                checkServer();
+                                com.cappielloantonio.tempo.service.MediaManager.scrobble(entry.item, true);
+                                com.cappielloantonio.tempo.service.MediaManager.saveChronology(entry.item);
+                            } catch (Exception ignored) { }
+                        }
+                    }
+                }
                 message("Jelly Star · playing");
             } else {
                 // An acknowledged Pause may take a poll to become effective.
@@ -460,8 +606,10 @@ public final class DlnaPlayer extends SimpleBasePlayer {
     @Override protected ListenableFuture<?> handleSetMediaItems(List<MediaItem> items, int startIndex, long startPositionMs) {
         if (disconnecting) return done();
         queue.clear();
+        unshuffled = null;
         for (MediaItem item : items) queue.add(new Entry(item));
         select(startIndex == C.INDEX_UNSET ? 0 : startIndex, startPositionMs == C.TIME_UNSET ? 0 : startPositionMs);
+        if (shuffle) shuffleRemaining();
         state = Player.STATE_IDLE;
         if (queue.isEmpty()) wantPlay = false;
         reconcile(false, true);
@@ -508,8 +656,32 @@ public final class DlnaPlayer extends SimpleBasePlayer {
 
     @Override protected ListenableFuture<?> handleSetRepeatMode(int mode) { repeat = mode; return done(); }
 
+    /** Materialize the upcoming random order in the timeline so native Next and the queue agree. */
+    private void shuffleRemaining() {
+        unshuffled = new ArrayList<>(queue);
+        if (index + 1 < queue.size()) java.util.Collections.shuffle(queue.subList(index + 1, queue.size()));
+        rebuildTimeline();
+    }
+
+    @Override protected ListenableFuture<?> handleSetShuffleModeEnabled(boolean enabled) {
+        if (disconnecting || shuffle == enabled) return done();
+        shuffle = enabled;
+        if (enabled) shuffleRemaining();
+        else if (unshuffled != null) {
+            Entry current = current();
+            queue.clear();
+            queue.addAll(unshuffled);
+            if (current != null) index = queue.indexOf(current);
+            unshuffled = null;
+            rebuildTimeline();
+        }
+        return done();
+    }
+
+
     @Override protected ListenableFuture<?> handleAddMediaItems(int at, List<MediaItem> items) {
         if (disconnecting) return done();
+        unshuffled = null;
         Entry previous = current();
         int i = at;
         for (MediaItem item : items) queue.add(i++, new Entry(item));
@@ -521,6 +693,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
 
     @Override protected ListenableFuture<?> handleMoveMediaItems(int from, int to, int newIndex) {
         if (disconnecting) return done();
+        unshuffled = null;
         Entry previous = current();
         List<Entry> moved = new ArrayList<>(queue.subList(from, to));
         queue.subList(from, to).clear();
@@ -532,6 +705,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
 
     @Override protected ListenableFuture<?> handleRemoveMediaItems(int from, int to) {
         if (disconnecting) return done();
+        unshuffled = null;
         Entry previous = current();
         queue.subList(from, to).clear();
         if (previous != null && queue.contains(previous)) {
@@ -547,6 +721,7 @@ public final class DlnaPlayer extends SimpleBasePlayer {
 
     @Override protected ListenableFuture<?> handleReplaceMediaItems(int from, int to, List<MediaItem> items) {
         if (disconnecting) return done();
+        unshuffled = null;
         Entry previous = current();
         queue.subList(from, to).clear();
         int at = from;

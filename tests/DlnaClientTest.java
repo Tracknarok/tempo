@@ -23,12 +23,23 @@ public class DlnaClientTest {
         try(OutputStream out = ex.getResponseBody()) { out.write(bytes); }
     }
 
+    static void expectUnavailable(DlnaClient client, URL ping) throws Exception {
+        try {
+            client.checkMusicServer(ping);
+            throw new AssertionError("Unavailable music source accepted");
+        } catch (DlnaClient.MusicServerUnavailable expected) { }
+    }
+
     public static void main(String[] args) throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         AtomicReference<String> description = new AtomicReference<>(BASE_DESC);
         AtomicReference<String> action = new AtomicReference<>("");
         AtomicReference<String> body = new AtomicReference<>("");
         AtomicReference<Integer> error = new AtomicReference<>(200);
+        AtomicReference<Integer> pingCode = new AtomicReference<>(200);
+        AtomicReference<String> pingBody = new AtomicReference<>(
+                "<subsonic-response xmlns=\"http://subsonic.org/restapi\" status=\"ok\"/>");
+        server.createContext("/rest/ping", ex -> response(ex, pingCode.get(), pingBody.get()));
         server.createContext("/", ex -> response(ex, 200, description.get()));
         for (String endpoint : new String[]{"/av", "/rc"}) {
             server.createContext(endpoint, ex -> {
@@ -46,6 +57,18 @@ public class DlnaClientTest {
         try {
             DlnaClient client = new DlnaClient(new URL("http://127.0.0.1:" + server.getAddress().getPort() + "/"));
             require(client.discover().equals("Mock Jelly Star"));
+            URL ping = new URL("http://127.0.0.1:" + server.getAddress().getPort() + "/rest/ping");
+            client.checkMusicServer(ping);
+            pingCode.set(503);
+            expectUnavailable(client, ping);
+            pingCode.set(200);
+            pingBody.set("<subsonic-response status=\"failed\"/>");
+            expectUnavailable(client, ping);
+            pingBody.set("<html>Hotel login page</html>");
+            expectUnavailable(client, ping);
+            require(action.get().isEmpty()); // no renderer transport command on failed source checks
+            pingBody.set("<subsonic-response status=\"ok\"/>");
+            client.checkMusicServer(ping); // explicit retry succeeds once the source returns
             client.load("http://192.0.2.10:4533/rest/stream?id=123&t=abc&s=xyz");
             require(action.get().equals("\"" + AV + "#SetAVTransportURI\""));
             require(body.get().contains("id=123&amp;t=abc&amp;s=xyz"));
@@ -76,6 +99,9 @@ public class DlnaClientTest {
             require(DlnaMetadata.mimeType(false, "audio/x-ms-wma", "wma").equals("audio/x-ms-wma"));
             require(DlnaMetadata.musicTrack("1", null, null, null, null, url, "*", 0, 0).contains("<dc:title>1</dc:title>"));
             require(!DlnaMetadata.musicTrack("1", "x", null, null, null, url, "*", 0, 0).contains("albumArtURI"));
+            client.nextUri(url, didl);
+            require(action.get().endsWith("#SetNextAVTransportURI\""));
+            require(body.get().contains("<NextURI>") && body.get().contains("<NextURIMetaData>"));
             client.play();
             require(action.get().endsWith("#Play\""));
             client.pause();

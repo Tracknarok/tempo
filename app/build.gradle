@@ -10,7 +10,7 @@ android {
         minSdkVersion 24
         targetSdk 35
 
-        versionCode 26
+        versionCode 27
         versionName '3.9.0'
         manifestPlaceholders = [appLabel: '@string/app_name']
 
@@ -45,11 +45,23 @@ android {
         }
     }
 
+    signingConfigs {
+        if (System.getenv("TEMPO_KEYSTORE")) {
+            tempoPermanent {
+                storeFile file(System.getenv("TEMPO_KEYSTORE"))
+                storePassword System.getenv("TEMPO_STORE_PASSWORD")
+                keyAlias System.getenv("TEMPO_KEY_ALIAS")
+                keyPassword System.getenv("TEMPO_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         debug {
-            applicationIdSuffix ".dlna.v231"
-            versionNameSuffix "-dlna2.3.1-alpha"
-            manifestPlaceholders = [appLabel: "Tempo DLNA V2.3.1"]
+            if (System.getenv("TEMPO_KEYSTORE")) signingConfig signingConfigs.tempoPermanent
+            applicationIdSuffix ".dlna.v25"
+            versionNameSuffix "-dlna2.5-alpha"
+            manifestPlaceholders = [appLabel: "Tempo DLNA V2.5"]
         }
         release {
             shrinkResources true

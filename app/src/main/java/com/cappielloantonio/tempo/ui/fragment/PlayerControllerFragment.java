@@ -320,9 +320,6 @@ public class PlayerControllerFragment extends Fragment {
                     return true;
                 });
 
-                if (getActivity() != null) {
-                    playerBottomSheetViewModel.refreshMediaInfo(requireActivity(), media);
-                }
             }
         });
     }

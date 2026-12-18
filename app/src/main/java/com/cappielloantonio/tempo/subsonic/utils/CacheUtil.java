@@ -25,6 +25,11 @@ public class CacheUtil {
 
     public Interceptor offlineInterceptor = chain -> {
         Request request = chain.request();
+        String path = request.url().encodedPath();
+        boolean lyrics = path.endsWith("/getLyrics") || path.endsWith("/getLyricsBySongId");
+        // Fresh lyrics and never treat cached writes or ping as an acknowledgement.
+        if (lyrics || !isReadRequest(request))
+            request = request.newBuilder().header("Cache-Control", lyrics ? "no-cache" : "no-cache, no-store").build();
         try {
             // A local server can be reachable without Internet access.
             return chain.proceed(request);

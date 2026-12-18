@@ -41,7 +41,44 @@ public final class DlnaModeDialog {
         mp3.setText("Request MP3");
         mp3.setChecked(prefs.getBoolean("mp3", false));
         content.addView(mp3);
+        CheckBox history = new CheckBox(context);
+        history.setText("Submit DLNA listening history (if scrobbling enabled; may duplicate server-side reporting)");
+        history.setChecked(prefs.getBoolean("submitHistory", false));
+        content.addView(history);
+        CheckBox prequeue = new CheckBox(context);
+        prequeue.setText("Experimental seamless transitions (only when receiver supports Next URI)");
+        prequeue.setChecked(prefs.getBoolean("prequeue", false));
+        content.addView(prequeue);
+        Button discover = button(content, "Detect receiver");
         TextView status = label(content, "");
+        final String discoveryHost = host;
+        java.util.concurrent.ExecutorService search = java.util.concurrent.Executors.newSingleThreadExecutor();
+        android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
+        discover.setOnClickListener(v -> {
+            if (discoveryHost == null || !DlnaDialog.isPrivateIpv4(discoveryHost)) {
+                status.setText("Configure a private IPv4 Navidrome server first.");
+                return;
+            }
+            discover.setEnabled(false);
+            status.setText("Searching for the receiver on the Navidrome host…");
+            int savedPort = prefs.getInt("port", 3500);
+            search.execute(() -> {
+                int found = -1;
+                try { found = DlnaDiscovery.findPort(discoveryHost, savedPort); } catch (Exception ignored) {}
+                final int result = found;
+                main.post(() -> {
+                    if (closed.get()) return;
+                    DlnaMode.Status state = DlnaMode.current();
+                    if (state != null && state.active) return;
+                    discover.setEnabled(true);
+                    if (result > 0) {
+                        port.setText(String.valueOf(result));
+                        status.setText("Receiver verified on port " + result);
+                    } else status.setText("Receiver not found. Keep the manual port or check AirReceiver.");
+                });
+            });
+        });
         Button mode = button(content, "");
         mode.setOnClickListener(v -> {
             DlnaMode.Status current = DlnaMode.current();
@@ -57,7 +94,9 @@ public final class DlnaModeDialog {
                 port.setError("Invalid port");
                 return;
             }
-            prefs.edit().putInt("port", value).putBoolean("mp3", mp3.isChecked()).apply();
+            prefs.edit().putInt("port", value).putBoolean("mp3", mp3.isChecked())
+                    .putBoolean("submitHistory", history.isChecked())
+                    .putBoolean("prequeue", prequeue.isChecked()).apply();
             DlnaMode.enable(value, mp3.isChecked());
         });
         LinearLayout volumeRow = new LinearLayout(context);
@@ -82,6 +121,9 @@ public final class DlnaModeDialog {
             mode.setEnabled(!s.switching);
             port.setEnabled(!s.active && !s.switching);
             mp3.setEnabled(!s.active && !s.switching);
+            history.setEnabled(!s.active && !s.switching);
+            prequeue.setEnabled(!s.active && !s.switching);
+            discover.setEnabled(!s.active && !s.switching);
             // The emergency action is in the fixed dialog footer, not in the scroll
             // content, and remains usable during a pending network operation.
             Button force = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
@@ -90,7 +132,11 @@ public final class DlnaModeDialog {
             minus.setEnabled(s.active && !s.switching);
             plus.setEnabled(s.active && !s.switching);
         };
-        dialog.setOnDismissListener(d -> DlnaMode.observe().removeObserver(observer));
+        dialog.setOnDismissListener(d -> {
+            closed.set(true);
+            search.shutdownNow();
+            DlnaMode.observe().removeObserver(observer);
+        });
         dialog.show();
         DlnaMode.Status initial = DlnaMode.current();
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setVisibility(

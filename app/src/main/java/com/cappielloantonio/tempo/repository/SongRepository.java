@@ -209,25 +209,26 @@ public class SongRepository {
     }
 
     public MutableLiveData<String> getSongLyrics(Child song) {
-        MutableLiveData<String> lyrics = new MutableLiveData<>(null);
+        return getSongLyrics(song.getArtist(), song.getTitle());
+    }
 
+    public MutableLiveData<String> getSongLyrics(String artist, String title) {
+        MutableLiveData<String> lyrics = new MutableLiveData<>();
         App.getSubsonicClientInstance(false)
-                .getMediaRetrievalClient()
-                .getLyrics(song.getArtist(), song.getTitle())
+                .getMediaRetrievalClient().getLyrics(artist, title)
                 .enqueue(new Callback<ApiResponse>() {
-                    @Override
-                    public void onResponse(@NonNull Call<ApiResponse> call, @NonNull Response<ApiResponse> response) {
-                        if (response.isSuccessful() && response.body() != null && response.body().getSubsonicResponse().getLyrics() != null) {
-                            lyrics.setValue(response.body().getSubsonicResponse().getLyrics().getValue());
-                        }
+                    @Override public void onResponse(@NonNull Call<ApiResponse> call, @NonNull Response<ApiResponse> response) {
+                        String value = null;
+                        if (response.isSuccessful() && response.body() != null
+                                && response.body().getSubsonicResponse() != null
+                                && response.body().getSubsonicResponse().getLyrics() != null)
+                            value = response.body().getSubsonicResponse().getLyrics().getValue();
+                        lyrics.setValue(value);
                     }
-
-                    @Override
-                    public void onFailure(@NonNull Call<ApiResponse> call, @NonNull Throwable t) {
-
+                    @Override public void onFailure(@NonNull Call<ApiResponse> call, @NonNull Throwable t) {
+                        lyrics.setValue(null);
                     }
                 });
-
         return lyrics;
     }
 }

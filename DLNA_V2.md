@@ -97,3 +97,72 @@ The active DLNA output dialog and playback status messages now use English.
 - Lyrics use the in-process remote playback clock (updated by the existing DLNA transport sample), with a lifecycle-safe display ticker. No additional polling of the Jelly Star.
 - A separate package and artifact `Tempo-DLNA-v2.3.1` preserve the installed V2.3. Changes in V2.4 are not included.
 - Artwork and metadata display depend on the receiver implementation; synchronized lyrics require timed lyrics available from the server. Hardware testing is required.
+
+## V2.5 — candidate for consolidation
+
+Base: V2.3.1. Includes V2.4 source-availability protection and retains DIDL-Lite metadata.
+New independent test package: `com.cappielloantonio.tempo.dlna.v25`.
+
+### Settings and features
+
+- Lyrics are requested by the current MediaItem ID rather than by a delayed song-info
+  repository. Try getLyricsBySongId first, then legacy getLyrics. Parse LRC timestamps
+  (multiple timestamps per line and offsets), honor structured timestamps, and update
+  the line using the current local/remote playback clock even when the fragment lifecycle
+  is STARTED. Scroll after layout. Long press the lyric sync button to show the number
+  of timestamped lines; no true synchronization is possible if the server provides
+  only plain text. No guessed timestamps are manufactured.
+- Native shuffle materializes a random order of the *upcoming* queue, preserving the
+  current and already-played tracks. Disabling restores the original order unless the
+  user edited the queue in shuffle mode, in which case the edited order is kept.
+- "Detect receiver" uses a bounded SSDP query and verifies the root descriptor only
+  on the configured private IPv4 Navidrome host. Manual port remains available.
+  Other hosts and arbitrary advertised descriptor paths are intentionally excluded.
+- Optional listening history: counts sampled time (not time skipped by seeks), submits
+  once after half of a >=30 s track or four minutes, and updates Tempo chronology.
+  Enable Tempo's existing Scrobbling preference too. Off by default to avoid duplicate
+  server-side history. No automatic retry of a write with unknown outcome.
+- Experimental optional Next URI prequeue reduces inter-track gaps when the renderer
+  supports SetNextAVTransportURI and echoes the exact TrackURI. Never enabled by default.
+  This is not guaranteed sample-accurate gapless playback. If a queued transition becomes
+  uncertain, pause/stop rather than blindly send repeated commands.
+- Check authenticated ping before issuing new playback/seek requests, retaining the
+  emergency local return. Remove raw HTTP bodies and authenticated stream/artwork URL
+  debug logging; private same-host binding and no credential-bearing redirect remain.
+  Subsonic tokens still reusable over HTTP: use a trusted network and music-only account.
+- Permanent APK signing prepared. With no secrets, build a standard debug APK. When ready,
+  create and back up a dedicated keystore privately. Set repository Actions secrets
+  TEMPO_KEYSTORE_B64 (base64 keystore bytes), TEMPO_STORE_PASSWORD, TEMPO_KEY_ALIAS and
+  TEMPO_KEY_PASSWORD. Do not commit the keystore or reveal passwords. Increment versionCode
+  in future builds and keep the same application ID/signing key. Switching from an
+  ephemeral debug signing key to a permanent key may require one uninstall/reinstall.
+
+### Optional server-side lyrics enrichment
+
+Tempo still reads local Navidrome; it does not transmit music-library searches to a third
+party on its own. For automatic lyrics downloads and persistent LRC sidecars, configure
+the Navidrome plugin https://github.com/J0R6IT0/navidrome-lyrics-plugin (Navidrome >=0.63).
+Enable its plugin entry and add its ID (nd-lyrics) to LyricsPriority *after* existing
+local sources; enable only desired providers and optional sidecar writing in the plugin
+configuration. Verify the Jelly Star service can write the music directory before enabling
+sidecar writing. This is separate server administration; no plugin was installed or
+server configuration changed by this patch. Disable online providers on an untrusted
+network or when not wanted. The plugin may not show results in Navidrome's web UI.
+All-system Android audio capture/relay is a separate application as requested, not part
+of Tempo V2.5.
+
+### Device validation
+
+1. Keep V2.3/V2.3.1 installed. Check local and DLNA playback with timed lyrics on the
+   same track. Long press the lyrics button; a value of zero means the server supplied
+   no usable times (try a test LRC sidecar containing synthetic timed lines).
+2. Test local and remote playback, pause/resume, previous/next, shuffle, queue edits,
+   repeat and emergency return with AirReceiver killed. Test Navidrome stopped separately.
+3. Detect AirReceiver on the configured host; test manual port fallback.
+4. Only then enable history and confirm one submission per listen. Test prequeue
+   separately: it is experimental and may not be supported by this receiver.
+
+JVM tests exercise the SOAP envelope (including DIDL, authenticated ping, Next URI),
+network endpoint validation, playback completion, recovery, timestamp parse/selection,
+listening time and SSDP response parsing. Full APK compilation and hardware tests are
+still required.
